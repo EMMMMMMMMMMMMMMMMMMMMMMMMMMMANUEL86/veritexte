@@ -27,6 +27,8 @@ from fastapi.concurrency import run_in_threadpool
 from .analysis import analyze_file
 from .corpus import Corpus
 from .extraction import SUPPORTED_EXTENSIONS, ExtractionError, extract
+from .online import OnlineSearch
+from .sources import Http, Provider, default_http, default_providers
 
 MB = 1024 * 1024
 DEFAULT_MAX_MB = 70
@@ -94,13 +96,24 @@ async def _save_upload(request: Request, dest: Path, max_bytes: int) -> int:
     return size
 
 
-def create_app(data_dir: str | Path | None = None, max_mb: int | None = None, workers: int = 2) -> FastAPI:
+def create_app(
+    data_dir: str | Path | None = None,
+    max_mb: int | None = None,
+    workers: int = 2,
+    *,
+    providers: list[Provider] | None = None,
+    http: Http | None = None,
+) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("VERITEXTE_DATA_DIR", Path.home() / ".veritexte"))
     max_bytes = int(max_mb or os.environ.get("VERITEXTE_MAX_MB", DEFAULT_MAX_MB)) * MB
     uploads = data_dir / "envois"
     uploads.mkdir(parents=True, exist_ok=True)
 
     corpus = Corpus(data_dir / "base.sqlite3")
+    if providers is None:
+        names = os.environ.get("VERITEXTE_SOURCES")
+        providers = default_providers(names.split(",") if names else None)
+    http = http or default_http()
     executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="analyse")
     jobs: dict[str, Job] = {}
     jobs_lock = threading.Lock()
@@ -109,6 +122,7 @@ def create_app(data_dir: str | Path | None = None, max_mb: int | None = None, wo
     async def lifespan(_app: FastAPI):
         yield
         executor.shutdown(wait=False, cancel_futures=True)
+        http.close()
 
     app = FastAPI(title="VériTexte", version="0.1.0", lifespan=lifespan)
     app.state.corpus = corpus
@@ -122,13 +136,16 @@ def create_app(data_dir: str | Path | None = None, max_mb: int | None = None, wo
             while len(jobs) > MAX_KEPT_JOBS:
                 del jobs[min(jobs.values(), key=lambda j: j.created_at).id]
 
-    def _run(job: Job, path: Path) -> None:
+    def _run(job: Job, path: Path, online: bool) -> None:
         def progress(value: float, message: str) -> None:
             job.progress, job.message = value, message
 
         job.status = "en_cours"
         try:
-            report, document = analyze_file(path, corpus, file_name=job.file_name, progress=progress)
+            search = OnlineSearch(providers, http) if online and providers else None
+            report, document = analyze_file(
+                path, corpus, file_name=job.file_name, online=search, progress=progress
+            )
             job.report, job.text = report.to_dict(), document.text
             job.status, job.progress, job.message = "termine", 1.0, "Terminé"
         except ExtractionError as exc:
@@ -142,10 +159,19 @@ def create_app(data_dir: str | Path | None = None, max_mb: int | None = None, wo
 
     @app.get("/api/sante")
     def health() -> dict:
-        return {"ok": True, "max_mb": max_bytes // MB, "documents_en_base": len(corpus)}
+        return {
+            "ok": True,
+            "max_mb": max_bytes // MB,
+            "documents_en_base": len(corpus),
+            "sources_en_ligne": [p.label for p in providers],
+        }
 
     @app.post("/api/analyses", status_code=202)
-    async def create_analysis(request: Request, filename: str = Query(..., min_length=1, max_length=255)) -> dict:
+    async def create_analysis(
+        request: Request,
+        filename: str = Query(..., min_length=1, max_length=255),
+        en_ligne: bool = Query(True, description="chercher aussi dans les sources en ligne"),
+    ) -> dict:
         _check_extension(filename)
         _forget_old_jobs()
         job = Job(id=uuid.uuid4().hex, file_name=Path(filename).name)
@@ -153,7 +179,7 @@ def create_app(data_dir: str | Path | None = None, max_mb: int | None = None, wo
         size = await _save_upload(request, dest, max_bytes)
         with jobs_lock:
             jobs[job.id] = job
-        executor.submit(_run, job, dest)
+        executor.submit(_run, job, dest, en_ligne)
         return {"id": job.id, "taille_octets": size}
 
     @app.get("/api/analyses/{job_id}")

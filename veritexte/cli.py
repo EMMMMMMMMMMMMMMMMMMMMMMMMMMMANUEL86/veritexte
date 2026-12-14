@@ -28,6 +28,12 @@ def _print_report(report) -> None:
     print(f"\n{report.file_name} — {report.pages} page(s), {report.words} mots, langue : {report.language}")
     print(f"Similarité : {report.score} % (citations et bibliographie exclues)")
     print(f"             {report.score_with_citations} % en les comptant")
+    if report.online:
+        o = report.online
+        print(
+            f"Sources en ligne : {o['queries']} extrait(s) recherché(s), {o['candidates']} document(s) trouvé(s), "
+            f"{o['downloaded']} téléchargé(s), {o['already_known']} déjà en base"
+        )
     for warning in report.warnings:
         print(f"  ! {warning}")
     for source in report.sources[:10]:
@@ -47,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("fichier")
     p_an.add_argument("--json", action="store_true", help="afficher le rapport complet en JSON")
     p_an.add_argument("--sans-ocr", action="store_true")
+    p_an.add_argument("--hors-ligne", action="store_true", help="ne pas chercher dans les sources en ligne")
+    p_an.add_argument(
+        "--sources",
+        help="sources en ligne à utiliser, séparées par des virgules (wikipedia,hal,openalex,core,arxiv)",
+    )
 
     p_base = sub.add_parser("base", help="gérer la base de comparaison")
     base_sub = p_base.add_subparsers(dest="action", required=True)
@@ -77,7 +88,20 @@ def main(argv: list[str] | None = None) -> int:
             def progress(value: float, message: str) -> None:
                 print(f"\r[{value * 100:5.1f} %] {message:<40}", end="", file=sys.stderr, flush=True)
 
-            report, _ = analyze_file(args.fichier, corpus, ocr=not args.sans_ocr, progress=progress)
+            search = None
+            if not args.hors_ligne:
+                from .online import OnlineSearch
+                from .sources import default_http, default_providers
+
+                providers = default_providers(args.sources.split(",") if args.sources else None)
+                search = OnlineSearch(providers, default_http())
+            try:
+                report, _ = analyze_file(
+                    args.fichier, corpus, ocr=not args.sans_ocr, online=search, progress=progress
+                )
+            finally:
+                if search:
+                    search.http.close()
             print(file=sys.stderr)
             if args.json:
                 print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))

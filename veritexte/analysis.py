@@ -14,6 +14,7 @@ from .extraction import ExtractedDocument, extract
 from .fingerprint import fingerprints
 from .matching import Coverage, align, group_hits
 from .normalize import Tokens, detect_language, tokenize
+from .online import OnlineSearch
 
 # Appelée avec (avancement entre 0 et 1, message lisible).
 Progress = Callable[[float, str], None]
@@ -58,6 +59,7 @@ class Report:
     excluded: list[dict]
     sources: list[SourceReport]
     warnings: list[str]
+    online: dict | None
     settings: dict
     duration_s: float
 
@@ -83,6 +85,7 @@ def analyze_text(
     document: ExtractedDocument | None = None,
     file_name: str = "texte",
     exclude_doc_ids: tuple[int, ...] = (),
+    online: OnlineSearch | None = None,
     progress: Progress | None = None,
 ) -> Report:
     started = time.monotonic()
@@ -95,7 +98,7 @@ def analyze_text(
     min_words = config.guarantee
     warnings: list[str] = []
 
-    report_progress(0.62, "Découpage en mots")
+    report_progress(0.40, "Découpage en mots")
     tokens = tokenize(text)
     language = detect_language(tokens.words)
     if len(tokens) < MIN_WORDS_FOR_ANALYSIS:
@@ -105,19 +108,35 @@ def analyze_text(
             f"{len(document.empty_pages)} page(s) sans texte lisible (images ou scan sans OCR) "
             "n'ont pas été analysées."
         )
-    if len(corpus) == 0:
-        warnings.append("La base de comparaison est vide : ajoutez des documents de référence.")
-
     # Zones exclues (citations, bibliographie) en indices de mots.
     excluded_spans = find_excluded(text)
     excluded = Coverage()
     for span in excluded_spans:
         excluded.add(*_token_range(tokens, span.start, span.end))
 
-    report_progress(0.68, "Calcul des empreintes")
+    online_report = None
+    if online is not None:
+        report_progress(0.42, "Recherche en ligne")
+        online_report = online.run(
+            text, tokens, excluded, language, corpus,
+            progress=lambda value, message: report_progress(0.42 + 0.38 * value, message),
+        )
+        labels = {p.name: p.label for p in online.providers}
+        if online_report.timed_out:
+            warnings.append("Recherche en ligne écourtée (temps maximal atteint) : certaines sources n'ont pas été vérifiées.")
+        for name in online_report.stopped:
+            warnings.append(
+                f"{labels.get(name, name)} n'a pas pu être interrogé jusqu'au bout "
+                f"({online_report.errors.get(name, 'erreur')})."
+            )
+
+    if len(corpus) == 0:
+        warnings.append("La base de comparaison est vide : ajoutez des documents de référence.")
+
+    report_progress(0.80, "Calcul des empreintes")
     query_fp = fingerprints(tokens.words, config)
 
-    report_progress(0.75, "Recherche dans la base")
+    report_progress(0.82, "Recherche dans la base")
     hits = corpus.lookup(query_fp, exclude_doc_ids=exclude_doc_ids)
     by_doc = group_hits(hits)
     candidates = sorted(by_doc.items(), key=lambda item: len(item[1]), reverse=True)[:MAX_SOURCES]
@@ -125,7 +144,7 @@ def analyze_text(
     total_cov = Coverage()
     sources: list[SourceReport] = []
     for index, (doc_id, seeds) in enumerate(candidates):
-        report_progress(0.8 + 0.18 * index / max(1, len(candidates)), "Alignement des passages")
+        report_progress(0.84 + 0.15 * index / max(1, len(candidates)), "Alignement des passages")
         meta = corpus.get(doc_id)
         if meta is None:
             continue
@@ -183,6 +202,7 @@ def analyze_text(
         excluded=[{"start": s.start, "end": s.end, "kind": s.kind} for s in excluded_spans],
         sources=sources,
         warnings=warnings,
+        online=online_report.to_dict() if online_report else None,
         settings={"k": config.k, "w": config.w, "min_words": min_words},
         duration_s=round(time.monotonic() - started, 2),
     )
@@ -194,6 +214,7 @@ def analyze_file(
     *,
     file_name: str | None = None,
     ocr: bool = True,
+    online: OnlineSearch | None = None,
     progress: Progress | None = None,
 ) -> tuple[Report, ExtractedDocument]:
     path = Path(path)
@@ -201,8 +222,8 @@ def analyze_file(
 
     def on_page(done: int, total: int) -> None:
         if progress:
-            fraction = min(done / total, 1.0) if total else 0.3
-            progress(0.6 * fraction, f"Lecture page {done}" + (f" / {total}" if total else ""))
+            fraction = min(done / total, 1.0) if total else 0.5
+            progress(0.4 * fraction, f"Lecture page {done}" + (f" / {total}" if total else ""))
 
     document = extract(path, ocr=ocr, progress=on_page)
     report = analyze_text(
@@ -210,6 +231,7 @@ def analyze_file(
         corpus,
         document=document,
         file_name=file_name or path.name,
+        online=online,
         progress=progress,
     )
     report.duration_s = round(time.monotonic() - started, 2)

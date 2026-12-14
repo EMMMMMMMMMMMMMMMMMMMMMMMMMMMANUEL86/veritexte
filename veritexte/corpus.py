@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS fingerprints (
 );
 CREATE INDEX IF NOT EXISTS idx_fp_hash ON fingerprints(hash);
 CREATE INDEX IF NOT EXISTS idx_fp_doc ON fingerprints(doc_id);
+CREATE INDEX IF NOT EXISTS idx_doc_url ON documents(url);
 """
 
 
@@ -143,6 +144,11 @@ class Corpus:
                 (doc_id,),
             ).fetchone()
         return CorpusDocument(*row) if row else None
+
+    def find_by_url(self, url: str) -> int | None:
+        with self._lock:
+            row = self._db.execute("SELECT id FROM documents WHERE url=? LIMIT 1", (url,)).fetchone()
+        return row[0] if row else None
 
     def text(self, doc_id: int) -> str:
         with self._lock:
