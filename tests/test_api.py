@@ -1,0 +1,54 @@
+import time
+
+from fastapi.testclient import TestClient
+
+from conftest import make_text, write_docx
+from veritexte.api import create_app
+
+
+def wait(client, job_id, timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        data = client.get(f"/api/analyses/{job_id}").json()
+        if data["status"] in ("termine", "erreur"):
+            return data
+        time.sleep(0.05)
+    raise AssertionError("analyse trop longue")
+
+
+def test_full_flow(tmp_path):
+    source = make_text(1, 1500)
+    with TestClient(create_app(tmp_path / "data")) as client:
+        src = tmp_path / "cours.txt"
+        src.write_text(source, encoding="utf-8")
+        r = client.post("/api/base", params={"filename": "cours.txt", "title": "Cours"}, content=src.read_bytes())
+        assert r.status_code == 201, r.text
+        assert client.get("/api/base").json()[0]["title"] == "Cours"
+
+        student = write_docx(tmp_path / "m.docx", [make_text(2, 300), " ".join(source.split()[:80])])
+        r = client.post("/api/analyses", params={"filename": "m.docx"}, content=student.read_bytes())
+        assert r.status_code == 202, r.text
+        data = wait(client, r.json()["id"])
+        assert data["status"] == "termine", data
+        report = data["report"]
+        assert report["sources"][0]["title"] == "Cours" and report["score"] > 15
+        text = client.get(f"/api/analyses/{data['id']}/texte").json()["text"]
+        p = report["sources"][0]["passages"][0]
+        assert text[p["start"] : p["end"]].split()[:3] == source.split()[:3]
+
+
+def test_size_limit_and_bad_format(tmp_path):
+    with TestClient(create_app(tmp_path / "data", max_mb=1)) as client:
+        big = b"a " * (600 * 1024)  # 1,2 Mo
+        r = client.post("/api/analyses", params={"filename": "gros.txt"}, content=big)
+        assert r.status_code == 413
+        assert list((tmp_path / "data" / "envois").iterdir()) == []
+        assert client.post("/api/analyses", params={"filename": "x.exe"}, content=b"abc").status_code == 415
+        assert client.post("/api/analyses", params={"filename": "vide.txt"}, content=b"").status_code == 400
+
+
+def test_corrupted_file_reports_error(tmp_path):
+    with TestClient(create_app(tmp_path / "data")) as client:
+        r = client.post("/api/analyses", params={"filename": "x.pdf"}, content=b"%PDF-1.4 broken")
+        data = wait(client, r.json()["id"])
+        assert data["status"] == "erreur" and data["error"]
