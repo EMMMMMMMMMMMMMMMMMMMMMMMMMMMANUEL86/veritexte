@@ -81,7 +81,7 @@ Le même moteur et la même interface, dans une fenêtre d'application : rien ne
 - Le serveur interne n'écoute que sur la machine (127.0.0.1, port libre) et exige un jeton aléatoire connu de la seule fenêtre ; les noms d'hôte autres que 127.0.0.1/localhost sont refusés. Une page web ouverte dans le navigateur ne peut donc pas s'en servir.
 - Le PDF et le JSON s'enregistrent par la boîte de dialogue « Enregistrer sous » du système.
 
-Construction : les paquets sont construits et testés par GitHub Actions (onglet *Actions* > *Version PC* > *Run workflow*, ou étiquette `v0.6.0` poussée : les paquets sont alors publiés dans *Releases*). En local :
+Construction : les paquets sont construits et testés par GitHub Actions (onglet *Actions* > *Version PC* > *Run workflow*, en indiquant une version comme `v0.6.0` pour publier les paquets dans *Releases*). En local :
 
 ```bash
 pip install -e ".[pc,construction]"

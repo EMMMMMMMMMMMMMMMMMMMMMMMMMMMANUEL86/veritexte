@@ -1,9 +1,15 @@
 name: Version PC
 
 # Construit l'application PC pour Windows, macOS et Linux.
-# Lancement : onglet Actions > « Version PC » > Run workflow, ou en poussant une étiquette v0.6.0.
+# Lancement : onglet Actions > « Version PC » > Run workflow (avec, si on veut publier,
+# le nom d'une version comme v0.6.0), ou en poussant une étiquette v0.6.0.
 on:
   workflow_dispatch:
+    inputs:
+      etiquette:
+        description: "Version à publier dans Releases (ex. v0.6.0) ; vide = construire seulement"
+        required: false
+        default: ""
   push:
     tags: ["v*"]
 
@@ -93,7 +99,7 @@ jobs:
           if-no-files-found: error
 
   publier:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.etiquette != ''
     needs: construire
     runs-on: ubuntu-latest
     steps:
@@ -104,4 +110,10 @@ jobs:
       - name: Publication
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" paquets/* --repo "$GITHUB_REPOSITORY" --title "VériTexte $GITHUB_REF_NAME" --notes "Version PC de VériTexte. Voir le README pour l'installation."
+          TAG: ${{ inputs.etiquette || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "VériTexte $TAG" \
+              --notes "Version PC de VériTexte. Voir le README pour l'installation."
+          fi
+          gh release upload "$TAG" paquets/* --repo "$GITHUB_REPOSITORY" --clobber
