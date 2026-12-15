@@ -26,13 +26,16 @@ Voir [PLAN.md](PLAN.md) pour l'architecture et les étapes.
 ### Étape 3 : reformulations, traductions et ruptures de style
 
 - **Reformulations et traductions FR ↔ EN** : chaque phrase est comparée par son sens, grâce à un modèle multilingue (paraphrase-multilingual-MiniLM-L12-v2, ONNX, environ 240 Mo, téléchargé une seule fois, sans carte graphique).
-- Seuils étalonnés sur de vraies phrases : une phrase est signalée seule au-delà de 0,85 de similarité ; entre 0,75 et 0,85, seulement si une phrase voisine correspond aussi à la même source.
+- Seuils étalonnés sur de vraies phrases : une phrase est signalée seule au-delà de 0,85 de similarité ; entre 0,75 et 0,85, seulement si une phrase voisine correspond aussi à la même source. La correspondance doit aussi être **distinctive** : la meilleure source doit dépasser la 20ᵉ meilleure d'au moins 0,20, ce qui écarte les phrases génériques (« les résultats obtenus montrent… »).
 - Les phrases déjà trouvées en copie exacte, les citations, la bibliographie, les formules et les tableaux ne sont pas recalculés.
 - Le rapport sépare **copie exacte** et **reformulation / traduction**, avec la similarité de chaque passage.
 - Les vecteurs des sources sont calculés une fois puis gardés dans la base.
 - **Ruptures de style** (plagiat intrinsèque, sans source) : passages dont la longueur des phrases et des mots, la richesse du vocabulaire, les mots outils, la ponctuation ou la langue tranchent avec le reste du document (documents de 1 500 mots ou plus).
 
-Essai sur un mémoire de test reprenant un article HAL : copie exacte trouvée, 4 reformulations sur 5, 3 traductions sur 4 (la quatrième, rapprochée du résumé anglais de l'article, est classée « reformulation »), aucune phrase originale signalée.
+Essais :
+- **Détection** : un mémoire de test reprenant un article HAL : copie exacte trouvée, 4 reformulations sur 5, 3 traductions sur 4 (la quatrième, rapprochée du résumé anglais de l'article, est classée « reformulation »), aucune phrase originale signalée.
+- **Fausses alertes** : 11 articles HAL indépendants sur le béton armé, comparés entre eux : 0 à 1,7 % du texte signalé comme reformulation (9 phrases en tout), essentiellement entre articles qui semblent venir des mêmes équipes.
+- **Vitesse** : environ 25 phrases par seconde sur le serveur de test (4 processeurs partagés) ; un PDF de 500 pages (16 000 phrases) prend environ 11 minutes de plus, un mémoire de 100 pages environ 2 minutes.
 
 Mesure : un PDF de 500 pages et 70 Mo (179 000 mots), comparé à une base de 200 documents, est analysé en **1,6 s** pour environ **240 Mo** de mémoire.
 

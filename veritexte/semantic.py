@@ -11,6 +11,13 @@ Règles de décision, étalonnées sur de vraies phrases :
 d'où : une phrase est signalée seule au-delà de 0,85 ; entre 0,75 et 0,85,
 seulement si une phrase voisine correspond aussi à la même source, au même
 endroit (une vraie reformulation porte rarement sur une seule phrase).
+
+Enfin, la correspondance doit être distinctive : une phrase générique (« les
+résultats obtenus montrent… ») ressemble un peu à beaucoup de phrases, une
+vraie reformulation ressemble nettement plus à une seule. Mesuré sur 11 articles
+HAL indépendants du même domaine : écart entre la meilleure et la 20e meilleure
+correspondance de 0,21 à 0,39 pour les vraies reformulations, de 0,08 à 0,20
+pour la grande majorité des fausses alertes.
 """
 
 from __future__ import annotations
@@ -35,6 +42,8 @@ WEAK = 0.75  # signalée si une voisine confirme
 NEIGHBOR = 0.70  # seuil de la voisine qui confirme
 NEIGHBOR_SPAN = 2  # voisines regardées : ± 2 phrases
 SOURCE_GAP = 20  # la voisine doit correspondre à ± 20 phrases du même endroit de la source
+MARGIN = 0.20  # la meilleure source doit dépasser la 20e meilleure d'au moins 0,20
+MARGIN_RANK = 20
 MIN_WORDS = 8
 MAX_SOURCE_SENTENCES = 300_000
 BATCH = 64
@@ -145,9 +154,17 @@ class SemanticMatch:
 
 
 class SemanticSearch:
-    def __init__(self, embedder: Embedder, *, strong: float = STRONG, weak: float = WEAK, neighbor: float = NEIGHBOR):
+    def __init__(
+        self,
+        embedder: Embedder,
+        *,
+        strong: float = STRONG,
+        weak: float = WEAK,
+        neighbor: float = NEIGHBOR,
+        margin: float = MARGIN,
+    ):
         self.embedder = embedder
-        self.strong, self.weak, self.neighbor = strong, weak, neighbor
+        self.strong, self.weak, self.neighbor, self.margin = strong, weak, neighbor, margin
 
     def run(
         self,
@@ -219,10 +236,14 @@ class SemanticSearch:
         # Meilleure source pour chaque phrase.
         best_sim = np.empty(len(queries), dtype=np.float32)
         best_pos = np.empty(len(queries), dtype=np.int64)
+        kth_sim = np.empty(len(queries), dtype=np.float32)
+        rank = min(MARGIN_RANK, matrix.shape[0])
         for i in range(0, len(queries), 2048):
             sims = q_vectors[i : i + 2048] @ matrix.T
             best_pos[i : i + 2048] = sims.argmax(axis=1)
             best_sim[i : i + 2048] = sims[np.arange(len(sims)), best_pos[i : i + 2048]]
+            # 20e meilleure similarité (ou la dernière si la source est courte).
+            kth_sim[i : i + 2048] = np.partition(sims, -rank, axis=1)[:, -rank]
 
         languages = {d: (corpus.get(int(d)).language if corpus.get(int(d)) else None) for d in set(source_doc.tolist())}
         texts: dict[int, str] = {}
@@ -237,6 +258,8 @@ class SemanticSearch:
             sim = float(best_sim[i])
             if sim < self.weak:
                 continue
+            if rank == MARGIN_RANK and sim - float(kth_sim[i]) < self.margin:
+                continue  # correspondance générique, pas distinctive
             pos = int(best_pos[i])
             doc, idx = int(source_doc[pos]), int(source_idx[pos])
             if sim < self.strong and not self._confirmed(i, doc, idx, best_sim, best_pos, source_doc, source_idx, queries):
