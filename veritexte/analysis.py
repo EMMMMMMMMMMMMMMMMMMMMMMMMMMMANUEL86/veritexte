@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from .ai import LanguageModel, analyze_ai
 from .citations import find_excluded
 from .corpus import Corpus
 from .extraction import ExtractedDocument, extract
@@ -73,6 +74,7 @@ class Report:
     warnings: list[str]
     online: dict | None
     semantic: dict | None
+    ai: dict | None
     settings: dict
     duration_s: float
 
@@ -100,6 +102,8 @@ def analyze_text(
     exclude_doc_ids: tuple[int, ...] = (),
     online: OnlineSearch | None = None,
     semantic: "SemanticSearch | None" = None,
+    ai: bool = False,
+    lm: LanguageModel | None = None,
     progress: Progress | None = None,
 ) -> Report:
     started = time.monotonic()
@@ -205,7 +209,7 @@ def analyze_text(
         try:
             matches = semantic.run(
                 text, tokens, exact_total, excluded, sem_candidates, corpus, language,
-                progress=lambda value, message: report_progress(0.75 + 0.22 * value, message),
+                progress=lambda value, message: report_progress(0.75 + 0.15 * value, message),
             )
             semantic_info = {"sources_compared": len(sem_candidates), "sentences_flagged": len(matches)}
         except Exception as exc:  # modèle absent, téléchargement impossible…
@@ -261,11 +265,29 @@ def analyze_text(
     sources.sort(key=lambda s: (s.score, s.matched_words), reverse=True)
 
     # --- Ruptures de style ------------------------------------------------ #
-    report_progress(0.98, "Analyse du style")
+    report_progress(0.90, "Analyse du style")
     style_breaks = [
         {"start": b.start, "end": b.end, "page": page_of(b.start), "score": b.score, "reasons": b.reasons}
         for b in find_style_breaks(text, tokens, excluded)
     ]
+
+    # --- Indices d'écriture IA ------------------------------------------- #
+    ai_info = None
+    if ai:
+        report_progress(0.91, "Indices IA")
+        # Ce qui n'est pas de l'étudiant (citations, bibliographie, passages trouvés
+        # dans une source) n'est pas examiné : on ne mesure que son propre texte.
+        not_own = Coverage()
+        for span in excluded_spans:
+            not_own.add(span.start, span.end)
+        for a, b in total_cov.intervals():
+            not_own.add(*tokens.char_span(a, b))
+        ai_report = analyze_ai(
+            text, language=language, skip=not_own, page_of=page_of, lm=lm,
+            progress=lambda value, message: report_progress(0.91 + 0.08 * value, message),
+        )
+        warnings.extend(ai_report.warnings)
+        ai_info = asdict(ai_report)
 
     report_progress(1.0, "Terminé")
     return Report(
@@ -286,6 +308,7 @@ def analyze_text(
         warnings=warnings,
         online=online_report.to_dict() if online_report else None,
         semantic=semantic_info,
+        ai=ai_info,
         settings={"k": config.k, "w": config.w, "min_words": min_words},
         duration_s=round(time.monotonic() - started, 2),
     )
@@ -299,6 +322,8 @@ def analyze_file(
     ocr: bool = True,
     online: OnlineSearch | None = None,
     semantic: "SemanticSearch | None" = None,
+    ai: bool = False,
+    lm: LanguageModel | None = None,
     progress: Progress | None = None,
 ) -> tuple[Report, ExtractedDocument]:
     path = Path(path)
@@ -317,6 +342,8 @@ def analyze_file(
         file_name=file_name or path.name,
         online=online,
         semantic=semantic,
+        ai=ai,
+        lm=lm,
         progress=progress,
     )
     report.duration_s = round(time.monotonic() - started, 2)

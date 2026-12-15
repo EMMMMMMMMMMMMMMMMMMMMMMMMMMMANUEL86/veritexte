@@ -4,7 +4,7 @@ Auto-vérification pour étudiants : **anti-plagiat** (et bientôt **indices d'�
 
 Voir [PLAN.md](PLAN.md) pour l'architecture et les étapes.
 
-## État : étapes 1, 2 et 3 terminées
+## État : étapes 1 à 4 terminées
 
 ### Étape 1 : socle et plagiat local
 
@@ -39,12 +39,27 @@ Essais :
 
 Mesure : un PDF de 500 pages et 70 Mo (179 000 mots), comparé à une base de 200 documents, est analysé en **1,6 s** pour environ **240 Mo** de mémoire.
 
+### Étape 4 : indices d'écriture par IA
+
+Pour chaque passage d'environ 180 mots rédigé par l'étudiant (citations, bibliographie et passages trouvés dans une source sont laissés de côté), l'application donne un **indice faible, modéré ou élevé**, avec ses raisons. Ce n'est jamais un verdict : le rapport le rappelle.
+
+- **Signes de style** (français et anglais), d'après la page Wikipédia « Signs of AI writing » : restes de conversation (« J'espère que cela vous aide », « En tant qu'IA »), traces techniques (`utm_source=chatgpt.com`, `[Nom de l'entreprise]`), Markdown brut, formules impersonnelles (« il est important de noter »), importance exagérée (« joue un rôle crucial »), participes présents de commentaire (« …, garantissant ainsi »), « non seulement… mais aussi », attributions vagues, conclusions stéréotypées, vocabulaire typique, ton publicitaire, tirets longs, émojis. Les restes de conversation et les traces techniques suffisent à eux seuls pour un indice élevé ; les autres signes ne comptent que s'ils s'accumulent.
+- **Modèle de langue local** (Qwen2.5-0.5B-Instruct, ONNX int8, environ 500 Mo téléchargés une seule fois) : un texte d'IA est régulièrement prévisible (faible perplexité) et cette prévisibilité varie peu d'un mot à l'autre (faible *burstiness*). Le score Binoculars, qui demande un second modèle, a été essayé puis écarté : il séparait moins bien les textes sur des passages courts, techniques et en français (AUC 0,74 contre 0,89).
+- Au-delà de 80 passages, le modèle examine un échantillon réparti dans tout le document ; les signes de style, eux, sont cherchés partout.
+
+Essais :
+- **Textes humains** : 11 articles HAL de génie civil (environ 33 000 mots) : tous à l'indice **faible**, aucun passage élevé, 2 passages modérés (un paragraphe plein de pourcentages, un paragraphe à deux participes présents).
+- **Textes d'IA** jamais vus pendant le réglage (un rapport sur les déchets de chantier, en français et en anglais) : indice **modéré** sur tout le texte. Les paragraphes d'IA écrits « comme un étudiant » restent souvent à l'indice faible : l'outil préfère manquer un texte d'IA plutôt qu'accuser à tort.
+- **Coût** : PDF de 500 pages : environ 1 minute de plus ; environ 1,6 Go de mémoire pendant cette étape. `--ia-style-seul` garde les signes de style sans le modèle (instantané, sans téléchargement).
+
+Les détecteurs d'IA se trompent plus souvent sur les textes très techniques et sur ceux écrits dans une langue qui n'est pas la langue maternelle de l'auteur (Liang et al., 2023) : l'indice sert à savoir quels passages relire, pas à juger.
+
 ## Installation
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest            # 37 tests, sans accès réseau ni modèle
-VERITEXTE_MODELES=~/.veritexte/modeles python -m pytest   # + le test avec le vrai modèle
+python -m pytest            # 46 tests, sans accès réseau ni modèle
+VERITEXTE_MODELES=~/.veritexte/modeles python -m pytest   # + les tests avec les vrais modèles
 ```
 
 ## Utilisation en ligne de commande
@@ -55,6 +70,8 @@ python -m veritexte base liste
 python -m veritexte analyser memoire.pdf          # rapport lisible (base locale + sources en ligne)
 python -m veritexte analyser memoire.pdf --hors-ligne
 python -m veritexte analyser memoire.pdf --sans-reformulation   # plus rapide
+python -m veritexte analyser memoire.pdf --ia-style-seul        # indices IA sans le modèle de langue
+python -m veritexte analyser memoire.pdf --sans-ia
 python -m veritexte base indexer                                # prépare toute la base pour les reformulations
 python -m veritexte analyser memoire.pdf --sources hal,wikipedia
 python -m veritexte analyser memoire.pdf --json   # rapport complet
@@ -68,13 +85,13 @@ python -m veritexte serveur        # http://127.0.0.1:8000/docs
 
 | Méthode | Chemin | Rôle |
 |---|---|---|
-| `POST` | `/api/analyses?filename=memoire.pdf` | Corps = contenu brut du fichier. Renvoie `{id}` (202). `&en_ligne=false` pour rester hors ligne, `&reformulation=false` pour aller plus vite. |
+| `POST` | `/api/analyses?filename=memoire.pdf` | Corps = contenu brut du fichier. Renvoie `{id}` (202). `&en_ligne=false` pour rester hors ligne, `&reformulation=false` pour aller plus vite, `&ia=false` sans indices IA. |
 | `GET` | `/api/analyses/{id}` | État, progression (0–1), puis rapport. |
 | `GET` | `/api/analyses/{id}/texte` | Texte extrait (pour le surlignage). |
 | `POST` | `/api/base?filename=…&title=…` | Ajoute un document de référence. |
 | `GET` / `DELETE` | `/api/base`, `/api/base/{id}` | Liste / supprime. |
 
-Variables d'environnement : `VERITEXTE_DATA_DIR` (par défaut `~/.veritexte`), `VERITEXTE_MAX_MB` (par défaut 70), `VERITEXTE_SOURCES` (par exemple `hal,wikipedia`), `OPENALEX_API_KEY`, `CORE_API_KEY`, `VERITEXTE_SEMANTIQUE=0` (désactive les reformulations), `VERITEXTE_MODELES` (dossier du modèle).
+Variables d'environnement : `VERITEXTE_DATA_DIR` (par défaut `~/.veritexte`), `VERITEXTE_MAX_MB` (par défaut 70), `VERITEXTE_SOURCES` (par exemple `hal,wikipedia`), `OPENALEX_API_KEY`, `CORE_API_KEY`, `VERITEXTE_SEMANTIQUE=0` (désactive les reformulations), `VERITEXTE_IA_MODELE=0` (indices IA sans modèle de langue), `VERITEXTE_MODELES` (dossier des modèles), `VERITEXTE_THREADS` (processeurs utilisés par le modèle de langue).
 
 ## Limites connues (traitées dans les étapes suivantes)
 

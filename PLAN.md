@@ -57,9 +57,9 @@ Application d'auto-vérification pour étudiants : **anti-plagiat** et **indices
 
 ## 4. Indices IA : fonctionnement
 
-Score **par paragraphe**, jamais un verdict global affirmé :
-- **Règles stylistiques** FR/EN d'après le catalogue Wikipédia *Signs of AI writing* : vocabulaire typique, tournures (« non seulement… mais aussi »), règle de trois, conclusions qui résument, restes de conversation, artefacts (`oaicite`, `turn0search0`), fausses références.
-- **Statistiques** : perplexité, *burstiness* (variation de longueur et de complexité des phrases), perplexité croisée de type Binoculars.
+Indice **par passage** (environ 180 mots), jamais un verdict :
+- **Règles stylistiques** FR/EN d'après le catalogue Wikipédia *Signs of AI writing* : vocabulaire typique, tournures (« non seulement… mais aussi »), conclusions qui résument, restes de conversation, artefacts (`oaicite`, `turn0search0`). La règle de trois n'est pas utilisée (trop fréquente chez les humains).
+- **Statistiques** : perplexité et *burstiness* (variation de la surprise d'un mot à l'autre) mesurées en local par Qwen2.5-0.5B-Instruct. La perplexité croisée Binoculars a été mesurée puis écartée (moins discriminante sur des passages courts en français, deux fois plus coûteuse).
 - **Affichage** : passages surlignés avec la raison, et rappel des limites (faux positifs, textes courts, non-natifs).
 
 ## 5. Fichiers lourds (70 Mo)
@@ -77,6 +77,6 @@ Score **par paragraphe**, jamais un verdict global affirmé :
 | 1 | **Socle + plagiat local** ✅ | extraction, normalisation, empreintes, base SQLite, citations exclues, API d'envoi, tests |
 | 2 | **Sources en ligne** ✅ | Wikipédia, HAL, OpenAlex, CORE, arXiv, cache dans la base locale |
 | 3 | **Paraphrase et style** ✅ | embeddings multilingues, plagiat intrinsèque |
-| 4 | Indices IA | règles FR/EN, perplexité, burstiness, Binoculars |
+| 4 | **Indices IA** ✅ | signes de style FR/EN, perplexité et burstiness d'un modèle local (Binoculars essayé puis écarté) |
 | 5 | Interface et rapport | page web, surlignage, export PDF |
 | 6 | Version PC | pywebview + PyInstaller (Windows, puis macOS/Linux) |

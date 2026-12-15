@@ -28,6 +28,7 @@ from .analysis import analyze_file
 from .corpus import Corpus
 from .extraction import SUPPORTED_EXTENSIONS, ExtractionError, extract
 from .online import OnlineSearch
+from .ai import LanguageModel, default_lm
 from .semantic import Embedder, SemanticSearch, default_embedder, source_vectors
 from .sources import Http, Provider, default_http, default_providers
 
@@ -105,6 +106,7 @@ def create_app(
     providers: list[Provider] | None = None,
     http: Http | None = None,
     embedder: Embedder | None | bool = True,
+    lm: LanguageModel | None | bool = True,
 ) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("VERITEXTE_DATA_DIR", Path.home() / ".veritexte"))
     max_bytes = int(max_mb or os.environ.get("VERITEXTE_MAX_MB", DEFAULT_MAX_MB)) * MB
@@ -120,6 +122,10 @@ def create_app(
         embedder = default_embedder(data_dir)
     elif embedder is False:
         embedder = None
+    if lm is True:
+        lm = default_lm(data_dir)
+    elif lm is False:
+        lm = None
     executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="analyse")
     jobs: dict[str, Job] = {}
     jobs_lock = threading.Lock()
@@ -142,7 +148,7 @@ def create_app(
             while len(jobs) > MAX_KEPT_JOBS:
                 del jobs[min(jobs.values(), key=lambda j: j.created_at).id]
 
-    def _run(job: Job, path: Path, online: bool, rephrase: bool) -> None:
+    def _run(job: Job, path: Path, online: bool, rephrase: bool, ai: bool) -> None:
         def progress(value: float, message: str) -> None:
             job.progress, job.message = value, message
 
@@ -151,7 +157,8 @@ def create_app(
             search = OnlineSearch(providers, http) if online and providers else None
             semantic = SemanticSearch(embedder) if rephrase and embedder else None
             report, document = analyze_file(
-                path, corpus, file_name=job.file_name, online=search, semantic=semantic, progress=progress
+                path, corpus, file_name=job.file_name, online=search, semantic=semantic,
+                ai=ai, lm=lm, progress=progress,
             )
             job.report, job.text = report.to_dict(), document.text
             job.status, job.progress, job.message = "termine", 1.0, "Terminé"
@@ -172,6 +179,8 @@ def create_app(
             "documents_en_base": len(corpus),
             "sources_en_ligne": [p.label for p in providers],
             "reformulations": embedder is not None,
+            "indices_ia": True,
+            "modele_ia": lm is not None,
         }
 
     @app.post("/api/analyses", status_code=202)
@@ -180,6 +189,7 @@ def create_app(
         filename: str = Query(..., min_length=1, max_length=255),
         en_ligne: bool = Query(True, description="chercher aussi dans les sources en ligne"),
         reformulation: bool = Query(True, description="chercher aussi les reformulations et traductions"),
+        ia: bool = Query(True, description="donner des indices d'écriture par IA"),
     ) -> dict:
         _check_extension(filename)
         _forget_old_jobs()
@@ -188,7 +198,7 @@ def create_app(
         size = await _save_upload(request, dest, max_bytes)
         with jobs_lock:
             jobs[job.id] = job
-        executor.submit(_run, job, dest, en_ligne, reformulation)
+        executor.submit(_run, job, dest, en_ligne, reformulation, ia)
         return {"id": job.id, "taille_octets": size}
 
     @app.get("/api/analyses/{job_id}")

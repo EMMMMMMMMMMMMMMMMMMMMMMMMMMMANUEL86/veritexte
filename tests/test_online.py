@@ -106,7 +106,7 @@ def test_api_offline_switch(tmp_path):
     calls = []
     from veritexte.api import create_app
 
-    app = create_app(tmp_path / "d", providers=default_providers(["wikipedia"]), http=fake_web(calls), embedder=False)
+    app = create_app(tmp_path / "d", providers=default_providers(["wikipedia"]), http=fake_web(calls), embedder=False, lm=False)
     with TestClient(app) as client:
         r = client.post("/api/analyses", params={"filename": "a.txt", "en_ligne": "false"},
                         content=make_text(1, 2000).encode())

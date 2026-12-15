@@ -18,7 +18,7 @@ def wait(client, job_id, timeout=30):
 
 def test_full_flow(tmp_path):
     source = make_text(1, 1500)
-    with TestClient(create_app(tmp_path / "data", providers=[], embedder=False)) as client:
+    with TestClient(create_app(tmp_path / "data", providers=[], embedder=False, lm=False)) as client:
         src = tmp_path / "cours.txt"
         src.write_text(source, encoding="utf-8")
         r = client.post("/api/base", params={"filename": "cours.txt", "title": "Cours"}, content=src.read_bytes())
@@ -35,10 +35,14 @@ def test_full_flow(tmp_path):
         text = client.get(f"/api/analyses/{data['id']}/texte").json()["text"]
         p = report["sources"][0]["passages"][0]
         assert text[p["start"] : p["end"]].split()[:3] == source.split()[:3]
+        assert report["ai"]["level"] in ("faible", "modéré", "élevé") and not report["ai"]["model_used"]
+
+        r = client.post("/api/analyses", params={"filename": "m.docx", "ia": "false"}, content=student.read_bytes())
+        assert wait(client, r.json()["id"])["report"]["ai"] is None
 
 
 def test_size_limit_and_bad_format(tmp_path):
-    with TestClient(create_app(tmp_path / "data", max_mb=1, providers=[], embedder=False)) as client:
+    with TestClient(create_app(tmp_path / "data", max_mb=1, providers=[], embedder=False, lm=False)) as client:
         big = b"a " * (600 * 1024)  # 1,2 Mo
         r = client.post("/api/analyses", params={"filename": "gros.txt"}, content=big)
         assert r.status_code == 413
@@ -48,7 +52,7 @@ def test_size_limit_and_bad_format(tmp_path):
 
 
 def test_corrupted_file_reports_error(tmp_path):
-    with TestClient(create_app(tmp_path / "data", providers=[], embedder=False)) as client:
+    with TestClient(create_app(tmp_path / "data", providers=[], embedder=False, lm=False)) as client:
         r = client.post("/api/analyses", params={"filename": "x.pdf"}, content=b"%PDF-1.4 broken")
         data = wait(client, r.json()["id"])
         assert data["status"] == "erreur" and data["error"]

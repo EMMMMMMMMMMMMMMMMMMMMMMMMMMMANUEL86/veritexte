@@ -67,6 +67,16 @@ def _print_report(report) -> None:
             print(f"      p.{p.page}, {p.words} mots{kind}{tag} : « {p.source_excerpt[:120]} »")
     for b in report.style_breaks[:5]:
         print(f"\n  Rupture de style p.{b['page']} : {'; '.join(b['reasons'])}")
+    if report.ai:
+        ai = report.ai
+        how = "signes de style + modèle de langue" if ai["model_used"] else "signes de style seulement"
+        print(
+            f"\nIndice d'écriture IA : {ai['level']} ({how}) — {ai['share_high']} % du texte au niveau élevé, "
+            f"{ai['share_moderate']} % au niveau modéré, sur {ai['words_analyzed']} mots rédigés"
+        )
+        for seg in [s for s in ai["segments"] if s["level"] != "faible"][:8]:
+            print(f"  p.{seg['page']} [{seg['level']}] {'; '.join(seg['reasons']) or 'mesures du modèle'}")
+        print(f"  ({ai['disclaimer']})")
     print(f"\nDurée : {report.duration_s} s")
 
 
@@ -81,6 +91,10 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("--sans-ocr", action="store_true")
     p_an.add_argument("--hors-ligne", action="store_true", help="ne pas chercher dans les sources en ligne")
     p_an.add_argument("--sans-reformulation", action="store_true", help="ne pas chercher les reformulations")
+    p_an.add_argument("--sans-ia", action="store_true", help="ne pas donner d'indices d'écriture par IA")
+    p_an.add_argument(
+        "--ia-style-seul", action="store_true", help="indices IA sans le modèle de langue (plus rapide, pas de téléchargement)"
+    )
     p_an.add_argument(
         "--sources",
         help="sources en ligne à utiliser, séparées par des virgules (wikipedia,hal,openalex,core,arxiv)",
@@ -129,10 +143,15 @@ def main(argv: list[str] | None = None) -> int:
 
                 embedder = default_embedder(_data_dir(args))
                 semantic = SemanticSearch(embedder) if embedder else None
+            lm = None
+            if not args.sans_ia and not args.ia_style_seul:
+                from .ai import default_lm
+
+                lm = default_lm(_data_dir(args))
             try:
                 report, _ = analyze_file(
                     args.fichier, corpus, ocr=not args.sans_ocr, online=search, semantic=semantic,
-                    progress=progress,
+                    ai=not args.sans_ia, lm=lm, progress=progress,
                 )
             finally:
                 if search:
