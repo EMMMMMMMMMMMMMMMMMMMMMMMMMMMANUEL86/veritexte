@@ -9,6 +9,19 @@ const SOURCE_LABEL = { local: "Base locale", wikipedia: "Wikipédia", hal: "HAL"
 const EXTENSIONS = [".pdf", ".docx", ".odt", ".txt"];
 const CHUNK_CHARS = 20000;
 
+/* Jeton d'accès (version PC) : passé une fois dans l'adresse, puis gardé pour la session. */
+const TOKEN = (() => {
+  const given = new URLSearchParams(location.search).get("jeton");
+  if (given) {
+    sessionStorage.setItem("veritexte.jeton", given);
+    history.replaceState(null, "", location.pathname + location.hash);
+  }
+  return sessionStorage.getItem("veritexte.jeton");
+})();
+const AUTH = TOKEN ? { "X-VeriTexte-Jeton": TOKEN } : {};
+/* Dans la version PC, les fichiers sont enregistrés par une boîte de dialogue native. */
+const desktop = () => window.pywebview?.api?.enregistrer ? window.pywebview.api : null;
+
 const state = {
   health: null,
   jobId: null,
@@ -55,7 +68,7 @@ function fmtPercent(n) { return `${Number(n).toLocaleString("fr-FR", { maximumFr
 function fmtSize(bytes) { return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} Mo` : `${Math.ceil(bytes / 1024)} Ko`; }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, options);
+  const res = await fetch(path, { ...options, headers: { ...AUTH, ...(options.headers || {}) } });
   if (!res.ok) {
     let detail = `Erreur ${res.status}`;
     try { const body = await res.json(); if (body.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail); } catch {}
@@ -103,6 +116,7 @@ function upload(path, file, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", path);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (TOKEN) xhr.setRequestHeader("X-VeriTexte-Jeton", TOKEN);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       let body = null;
@@ -200,7 +214,7 @@ function renderReport() {
   $("#r-title").textContent = r.file_name;
   $("#r-meta").textContent =
     `${r.pages} page(s) · ${fmtNumber(r.words)} mots · langue : ${r.language} · analysé en ${Math.round(r.duration_s)} s`;
-  $("#btn-pdf").href = `/api/analyses/${state.jobId}/rapport.pdf`;
+  $("#btn-pdf").href = `/api/analyses/${state.jobId}/rapport.pdf` + (TOKEN ? `?jeton=${encodeURIComponent(TOKEN)}` : "");
 
   $("#s-score").textContent = fmtPercent(r.score);
   $("#s-score-sub").textContent = "du texte se retrouve dans une source (citations et bibliographie exclues)";
@@ -426,7 +440,28 @@ function selectTab(name) {
   for (const p of $$(".tab-panel")) p.hidden = p.id !== `tab-${name}`;
 }
 
-function downloadJson() {
+/* Message bref, non bloquant (une alerte bloquerait la fenêtre de la version PC). */
+function toast(message, isError = false) {
+  const box = el("div", { class: `toast${isError ? " error" : ""}`, role: "status" }, message);
+  document.body.append(box);
+  setTimeout(() => box.remove(), 6000);
+}
+
+async function saveWithDialog(kind, e) {
+  const pc = desktop();
+  if (!pc) return false;
+  e?.preventDefault();
+  try {
+    const path = await pc.enregistrer(state.jobId, kind, state.report.file_name);
+    if (path) toast(`Enregistré : ${path}`);
+  } catch (err) {
+    toast(`Enregistrement impossible : ${err.message || err}`, true);
+  }
+  return true;
+}
+
+async function downloadJson() {
+  if (await saveWithDialog("json")) return;
   const blob = new Blob([JSON.stringify(state.report, null, 2)], { type: "application/json" });
   const a = el("a", { href: URL.createObjectURL(blob), download: `${state.report.file_name.replace(/\.[^.]+$/, "")} - rapport VeriTexte.json` });
   document.body.append(a); a.click(); a.remove();
@@ -472,7 +507,7 @@ async function loadBase() {
 
 async function removeDoc(doc) {
   if (!confirm(`Retirer « ${doc.title} » de la base ?`)) return;
-  try { await api(`/api/base/${doc.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
+  try { await api(`/api/base/${doc.id}`, { method: "DELETE" }); } catch (err) { toast(err.message, true); }
   loadBase();
 }
 
@@ -513,6 +548,7 @@ function bind() {
   $("#btn-new").addEventListener("click", newAnalysis);
   $("#btn-cancel-view").addEventListener("click", newAnalysis);
   $("#btn-json").addEventListener("click", downloadJson);
+  $("#btn-pdf").addEventListener("click", (e) => { if (desktop()) saveWithDialog("pdf", e); });
   $("#filter-clear").addEventListener("click", () => setSourceFilter(state.sourceFilter));
   for (const b of $$(".tabs [data-tab]")) b.addEventListener("click", () => selectTab(b.dataset.tab));
   for (const box of $$(".doc-toolbar [data-layer]")) box.addEventListener("change", applyLayers);
@@ -544,6 +580,8 @@ async function init() {
     } catch { localStorage.removeItem("veritexte.job"); state.jobId = null; }
   }
   route();
+  // Signe de vie : la version PC ouverte dans le navigateur s'arrête quand la page est fermée.
+  setInterval(() => api("/api/sante").catch(() => {}), 30000);
 }
 
 init();

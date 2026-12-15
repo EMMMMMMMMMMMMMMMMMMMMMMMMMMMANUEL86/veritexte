@@ -1,6 +1,6 @@
 [project]
 name = "veritexte"
-version = "0.5.0"
+version = "0.6.0"
 description = "Auto-vérification anti-plagiat et indices d'écriture IA (FR/EN)"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,9 +15,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+pc = ["pywebview>=5"]
+construction = ["pyinstaller>=6"]
 
 [project.scripts]
 veritexte = "veritexte.cli:main"
+
+[project.gui-scripts]
+veritexte-pc = "veritexte.desktop:main"
 
 [build-system]
 requires = ["setuptools>=68"]

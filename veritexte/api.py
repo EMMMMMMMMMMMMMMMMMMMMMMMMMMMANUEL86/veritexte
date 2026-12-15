@@ -10,6 +10,7 @@ Lancement : uvicorn veritexte.api:app
 
 from __future__ import annotations
 
+import hmac
 import os
 import shutil
 import tempfile
@@ -24,6 +25,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -31,6 +33,7 @@ from .analysis import analyze_file
 from .corpus import Corpus
 from .extraction import SUPPORTED_EXTENSIONS, ExtractionError, extract
 from .online import OnlineSearch
+from .paths import default_data_dir
 from .report_pdf import build_pdf
 from .ai import LanguageModel, default_lm
 from .semantic import Embedder, SemanticSearch, default_embedder, source_vectors
@@ -113,8 +116,13 @@ def create_app(
     http: Http | None = None,
     embedder: Embedder | None | bool = True,
     lm: LanguageModel | None | bool = True,
+    allowed_hosts: list[str] | None = None,
+    token: str | None = None,
 ) -> FastAPI:
-    data_dir = Path(data_dir or os.environ.get("VERITEXTE_DATA_DIR", Path.home() / ".veritexte"))
+    """allowed_hosts : noms acceptés dans l'en-tête Host (contre le « DNS rebinding »
+    quand le serveur n'écoute que sur la machine) ; token : jeton exigé sur /api
+    (version PC : seule la fenêtre de l'application le connaît)."""
+    data_dir = Path(data_dir) if data_dir else default_data_dir()
     max_bytes = int(max_mb or os.environ.get("VERITEXTE_MAX_MB", DEFAULT_MAX_MB)) * MB
     uploads = data_dir / "envois"
     uploads.mkdir(parents=True, exist_ok=True)
@@ -144,6 +152,20 @@ def create_app(
 
     app = FastAPI(title="VériTexte", version=__version__, lifespan=lifespan)
     app.state.corpus = corpus
+    app.state.last_request = time.monotonic()
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        app.state.last_request = time.monotonic()
+        if allowed_hosts is not None:
+            host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+            if host not in allowed_hosts:
+                return JSONResponse({"detail": "Hôte non autorisé."}, status_code=400)
+        if token and request.url.path.startswith("/api/"):
+            given = request.headers.get("x-veritexte-jeton") or request.query_params.get("jeton") or ""
+            if not hmac.compare_digest(given.encode(), token.encode()):
+                return JSONResponse({"detail": "Jeton manquant ou invalide."}, status_code=401)
+        return await call_next(request)
     app.state.jobs = jobs
 
     def _forget_old_jobs() -> None:

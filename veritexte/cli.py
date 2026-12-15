@@ -17,10 +17,11 @@ from pathlib import Path
 from .analysis import analyze_file
 from .corpus import Corpus
 from .extraction import ExtractionError, extract
+from .paths import default_data_dir
 
 
 def _data_dir(args) -> Path:
-    return Path(args.donnees or os.environ.get("VERITEXTE_DATA_DIR", Path.home() / ".veritexte"))
+    return Path(args.donnees) if args.donnees else default_data_dir()
 
 
 def _corpus(args) -> Corpus:
@@ -81,6 +82,11 @@ def _print_report(report) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["pc"]:  # options propres à la version PC
+        from .desktop import main as desktop_main
+
+        return desktop_main(argv[1:])
     parser = argparse.ArgumentParser(prog="veritexte", description="Auto-vérification anti-plagiat")
     parser.add_argument("--donnees", help="dossier des données (par défaut ~/.veritexte)")
     sub = parser.add_subparsers(dest="commande", required=True)
@@ -110,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rm = base_sub.add_parser("supprimer")
     p_rm.add_argument("id", type=int)
 
+    sub.add_parser("pc", help="version PC (fenêtre d'application) ; voir « pc --help »")
     p_srv = sub.add_parser("serveur", help="lancer l'API web")
     p_srv.add_argument("--hote", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=8000)
@@ -121,7 +128,9 @@ def main(argv: list[str] | None = None) -> int:
 
         from .api import create_app
 
-        uvicorn.run(create_app(args.donnees), host=args.hote, port=args.port)
+        loopback = args.hote in ("127.0.0.1", "localhost", "::1")
+        hosts = ["127.0.0.1", "localhost", "::1"] if loopback else None
+        uvicorn.run(create_app(args.donnees, allowed_hosts=hosts), host=args.hote, port=args.port)
         return 0
 
     corpus = _corpus(args)

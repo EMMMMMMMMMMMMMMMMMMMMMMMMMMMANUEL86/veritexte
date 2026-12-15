@@ -228,6 +228,13 @@ main { padding: 2rem 1.5rem 4rem; }
 .doc.hide-ia .m.ia { text-decoration: none; }
 .doc.hide-style .m.style { box-shadow: none; }
 
+.toast {
+  position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); z-index: 50; max-width: 90vw;
+  background: var(--text); color: var(--panel); padding: .6rem 1rem; border-radius: 8px; font-size: .9rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .25); word-break: break-all;
+}
+.toast.error { background: var(--danger); color: #fff; }
+
 /* ---------- Base ---------- */
 .base-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: .8rem; align-items: end; margin: 1.2rem 0; }
 .base-form label { display: flex; flex-direction: column; gap: .3rem; font-weight: 600; font-size: .9rem; }

@@ -4,7 +4,7 @@ Auto-vérification pour étudiants : **anti-plagiat** (et bientôt **indices d'�
 
 Voir [PLAN.md](PLAN.md) pour l'architecture et les étapes.
 
-## État : étapes 1 à 5 terminées
+## État : les 6 étapes sont terminées
 
 ### Étape 1 : socle et plagiat local
 
@@ -70,11 +70,35 @@ python -m veritexte serveur        # puis ouvrir http://127.0.0.1:8000
 
 Mesure : texte de 500 pages avec 6 300 passages surlignés : affichage en 0,1 s (les parties hors écran ne sont pas mises en page tant qu'on n'y arrive pas).
 
+### Étape 6 : version PC
+
+Le même moteur et la même interface, dans une fenêtre d'application : rien ne quitte l'ordinateur (sauf les extraits de 9 mots envoyés aux archives ouvertes si la recherche en ligne est cochée).
+
+- **Windows 10/11** : installateur `VeriTexte-…-Windows-installation.exe`, sans droits d'administrateur. La fenêtre utilise WebView2 (déjà présent sur Windows 11 et sur les Windows 10 à jour). Les données vont dans `%LOCALAPPDATA%\VeriTexte`.
+- **macOS** (processeurs Apple) : `VeriTexte.app` dans une archive zip. L'application n'est pas signée : au premier lancement, clic droit sur l'application > Ouvrir.
+- **Linux** : archive `tar.gz` ; l'interface s'ouvre dans le navigateur, et l'application s'arrête d'elle-même 3 minutes après la fermeture de la page.
+- Les modèles (environ 740 Mo) ne sont pas dans le paquet (environ 140 Mo compressé pour Linux ; l'installateur Windows devrait être du même ordre) : ils sont téléchargés une seule fois, à la première analyse qui en a besoin.
+- Le serveur interne n'écoute que sur la machine (127.0.0.1, port libre) et exige un jeton aléatoire connu de la seule fenêtre ; les noms d'hôte autres que 127.0.0.1/localhost sont refusés. Une page web ouverte dans le navigateur ne peut donc pas s'en servir.
+- Le PDF et le JSON s'enregistrent par la boîte de dialogue « Enregistrer sous » du système.
+
+Construction : les paquets sont construits et testés par GitHub Actions (onglet *Actions* > *Version PC* > *Run workflow*, ou étiquette `v0.6.0` poussée : les paquets sont alors publiés dans *Releases*). En local :
+
+```bash
+pip install -e ".[pc,construction]"
+python -m veritexte pc                    # lancer la version PC depuis les sources
+python -m veritexte pc --verifier         # essai automatique (code 0 si tout va bien)
+python -m veritexte pc --verifier --complet   # idem, avec téléchargement et essai des modèles
+pyinstaller packaging/veritexte.spec --noconfirm   # → dist/VeriTexte/
+iscc /DAppVersion=0.6.0 packaging/veritexte.iss    # Windows : installateur
+```
+
+Essais : construction Linux de 289 Mo (non compressée) ; essai complet de l'exécutable sur une machine sans Python, avec téléchargement des deux modèles : réussi en 20 s. La fenêtre a été testée sous Linux (moteur Qt) : analyse, rapport, enregistrement du PDF et du JSON.
+
 ## Installation
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest            # 48 tests, sans accès réseau ni modèle
+python -m pytest            # 50 tests, sans accès réseau ni modèle
 VERITEXTE_MODELES=~/.veritexte/modeles python -m pytest   # + les tests avec les vrais modèles
 ```
 
