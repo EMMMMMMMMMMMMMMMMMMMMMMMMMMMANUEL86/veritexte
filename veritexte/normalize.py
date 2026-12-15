@@ -72,7 +72,7 @@ _EN = set(
 )
 
 
-def detect_language(words: list[str], sample: int = 20000) -> str:
+def detect_language(words: list[str], sample: int = 20000, min_hits: int = 5) -> str:
     """Renvoie 'fr', 'en' ou 'inconnu' selon la proportion de mots outils."""
     fr = en = 0
     for word in words[:sample]:
@@ -80,7 +80,7 @@ def detect_language(words: list[str], sample: int = 20000) -> str:
             fr += 1
         if word in _EN:
             en += 1
-    if fr + en < 5:
+    if fr + en < min_hits:
         return "inconnu"
     if fr > en * 1.5:
         return "fr"

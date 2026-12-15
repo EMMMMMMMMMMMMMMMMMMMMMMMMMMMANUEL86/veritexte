@@ -29,6 +29,7 @@ class OnlineReport:
     candidates: int = 0  # documents différents trouvés
     downloaded: int = 0  # documents ajoutés à la base
     already_known: int = 0
+    found_ids: list[int] = field(default_factory=list)  # documents trouvés (déjà en base ou ajoutés)
     timed_out: bool = False  # temps maximal atteint : recherche écourtée
     errors: dict[str, str] = field(default_factory=dict)  # source → dernier problème
     stopped: list[str] = field(default_factory=list)  # sources arrêtées en cours de route
@@ -124,8 +125,10 @@ class OnlineSearch:
         ranked = sorted(found, key=lambda url: votes[url], reverse=True)
         to_fetch: list[Candidate] = []
         for url in ranked:
-            if corpus.find_by_url(url) is not None:
+            known = corpus.find_by_url(url)
+            if known is not None:
                 report.already_known += 1
+                report.found_ids.append(known)
             elif len(to_fetch) < self.max_downloads:
                 to_fetch.append(found[url])
 
@@ -149,9 +152,10 @@ class OnlineSearch:
                     if progress:
                         progress(0.7 + 0.3 * fetched[0] / max(1, len(to_fetch)), "Téléchargement des sources")
             if text and len(text.split()) >= 30:
-                corpus.add(cand.title, text, source=cand.provider, url=cand.url)
+                doc_id = corpus.add(cand.title, text, source=cand.provider, url=cand.url)
                 with lock:
                     report.downloaded += 1
+                    report.found_ids.append(doc_id)
 
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="telechargement") as pool:
             for future in as_completed([pool.submit(fetch, c) for c in to_fetch]):

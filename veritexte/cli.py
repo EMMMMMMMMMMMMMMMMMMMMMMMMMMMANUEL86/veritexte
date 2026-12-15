@@ -19,15 +19,38 @@ from .corpus import Corpus
 from .extraction import ExtractionError, extract
 
 
+def _data_dir(args) -> Path:
+    return Path(args.donnees or os.environ.get("VERITEXTE_DATA_DIR", Path.home() / ".veritexte"))
+
+
 def _corpus(args) -> Corpus:
-    data_dir = Path(args.donnees or os.environ.get("VERITEXTE_DATA_DIR", Path.home() / ".veritexte"))
-    return Corpus(data_dir / "base.sqlite3")
+    return Corpus(_data_dir(args) / "base.sqlite3")
+
+
+def _index(corpus: Corpus, args, quiet: bool = False) -> None:
+    """Calcule les vecteurs de phrases des documents de la base qui n'en ont pas."""
+    from .semantic import default_embedder, source_vectors
+
+    embedder = default_embedder(_data_dir(args))
+    if embedder is None:
+        if not quiet:
+            print("Recherche des reformulations indisponible (installez : pip install fastembed).")
+        return
+    done = set(corpus.ids_with_vectors(embedder.name))
+    todo = [d for d in corpus.list() if d.id not in done]
+    for n, d in enumerate(todo, 1):
+        source_vectors(corpus, d.id, embedder)
+        print(f"\rPréparation des reformulations : {n}/{len(todo)}", end="", file=sys.stderr, flush=True)
+    if todo:
+        print(file=sys.stderr)
 
 
 def _print_report(report) -> None:
     print(f"\n{report.file_name} — {report.pages} page(s), {report.words} mots, langue : {report.language}")
     print(f"Similarité : {report.score} % (citations et bibliographie exclues)")
     print(f"             {report.score_with_citations} % en les comptant")
+    if report.score_rephrased:
+        print(f"             dont {report.score_copy} % de copie exacte et {report.score_rephrased} % de reformulation ou traduction")
     if report.online:
         o = report.online
         print(
@@ -40,7 +63,10 @@ def _print_report(report) -> None:
         print(f"\n  {source.score:5.1f} %  {source.title}  [{source.source}]")
         for p in source.passages[:3]:
             tag = " (cité)" if p.cited else ""
-            print(f"      p.{p.page}, {p.words} mots{tag} : « {p.source_excerpt[:120]} »")
+            kind = "" if p.kind == "copie" else f" {p.kind} ({p.similarity:.2f})"
+            print(f"      p.{p.page}, {p.words} mots{kind}{tag} : « {p.source_excerpt[:120]} »")
+    for b in report.style_breaks[:5]:
+        print(f"\n  Rupture de style p.{b['page']} : {'; '.join(b['reasons'])}")
     print(f"\nDurée : {report.duration_s} s")
 
 
@@ -54,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     p_an.add_argument("--json", action="store_true", help="afficher le rapport complet en JSON")
     p_an.add_argument("--sans-ocr", action="store_true")
     p_an.add_argument("--hors-ligne", action="store_true", help="ne pas chercher dans les sources en ligne")
+    p_an.add_argument("--sans-reformulation", action="store_true", help="ne pas chercher les reformulations")
     p_an.add_argument(
         "--sources",
         help="sources en ligne à utiliser, séparées par des virgules (wikipedia,hal,openalex,core,arxiv)",
@@ -65,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     p_add.add_argument("fichiers", nargs="+")
     p_add.add_argument("--titre")
     base_sub.add_parser("liste")
+    base_sub.add_parser("indexer", help="préparer la recherche des reformulations pour toute la base")
     p_rm = base_sub.add_parser("supprimer")
     p_rm.add_argument("id", type=int)
 
@@ -95,9 +123,16 @@ def main(argv: list[str] | None = None) -> int:
 
                 providers = default_providers(args.sources.split(",") if args.sources else None)
                 search = OnlineSearch(providers, default_http())
+            semantic = None
+            if not args.sans_reformulation:
+                from .semantic import SemanticSearch, default_embedder
+
+                embedder = default_embedder(_data_dir(args))
+                semantic = SemanticSearch(embedder) if embedder else None
             try:
                 report, _ = analyze_file(
-                    args.fichier, corpus, ocr=not args.sans_ocr, online=search, progress=progress
+                    args.fichier, corpus, ocr=not args.sans_ocr, online=search, semantic=semantic,
+                    progress=progress,
                 )
             finally:
                 if search:
@@ -113,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
                 title = args.titre if args.titre and len(args.fichiers) == 1 else Path(fichier).stem
                 doc_id = corpus.add(title, document.text)
                 print(f"Ajouté : n°{doc_id} {title}")
+            _index(corpus, args, quiet=True)
+        elif args.action == "indexer":
+            _index(corpus, args)
         elif args.action == "liste":
             for d in corpus.list():
                 print(f"{d.id:5d}  {d.word_count:8d} mots  {d.language or '?':7s}  {d.title}")

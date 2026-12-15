@@ -76,7 +76,7 @@ Score **par paragraphe**, jamais un verdict global affirmé :
 |---|---|---|
 | 1 | **Socle + plagiat local** ✅ | extraction, normalisation, empreintes, base SQLite, citations exclues, API d'envoi, tests |
 | 2 | **Sources en ligne** ✅ | Wikipédia, HAL, OpenAlex, CORE, arXiv, cache dans la base locale |
-| 3 | Paraphrase et style | embeddings multilingues, plagiat intrinsèque |
+| 3 | **Paraphrase et style** ✅ | embeddings multilingues, plagiat intrinsèque |
 | 4 | Indices IA | règles FR/EN, perplexité, burstiness, Binoculars |
 | 5 | Interface et rapport | page web, surlignage, export PDF |
 | 6 | Version PC | pywebview + PyInstaller (Windows, puis macOS/Linux) |

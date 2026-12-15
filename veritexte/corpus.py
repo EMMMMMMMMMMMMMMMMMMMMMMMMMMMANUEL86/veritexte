@@ -40,6 +40,15 @@ CREATE TABLE IF NOT EXISTS fingerprints (
 CREATE INDEX IF NOT EXISTS idx_fp_hash ON fingerprints(hash);
 CREATE INDEX IF NOT EXISTS idx_fp_doc ON fingerprints(doc_id);
 CREATE INDEX IF NOT EXISTS idx_doc_url ON documents(url);
+CREATE TABLE IF NOT EXISTS sentence_vectors (
+    doc_id  INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    model   TEXT NOT NULL,
+    count   INTEGER NOT NULL,
+    dim     INTEGER NOT NULL,
+    spans   BLOB NOT NULL,              -- int64 (début, fin) par phrase
+    vectors BLOB NOT NULL,              -- float16, count × dim
+    PRIMARY KEY (doc_id, model)
+);
 """
 
 
@@ -149,6 +158,43 @@ class Corpus:
         with self._lock:
             row = self._db.execute("SELECT id FROM documents WHERE url=? LIMIT 1", (url,)).fetchone()
         return row[0] if row else None
+
+    def get_vectors(self, doc_id: int, model: str):
+        """Vecteurs des phrases d'un document (spans, vectors) ou None s'ils ne
+        sont pas encore calculés pour ce modèle."""
+        import numpy as np
+
+        with self._lock:
+            row = self._db.execute(
+                "SELECT count, dim, spans, vectors FROM sentence_vectors WHERE doc_id=? AND model=?",
+                (doc_id, model),
+            ).fetchone()
+        if row is None:
+            return None
+        count, dim, spans, vectors = row
+        return (
+            np.frombuffer(spans, dtype=np.int64).reshape(count, 2),
+            np.frombuffer(vectors, dtype=np.float16).reshape(count, dim).astype(np.float32),
+        )
+
+    def put_vectors(self, doc_id: int, model: str, spans, vectors) -> None:
+        import numpy as np
+
+        dim = vectors.shape[1] if len(vectors) else 0
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO sentence_vectors (doc_id, model, count, dim, spans, vectors)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (doc_id, model, len(vectors), dim,
+                 np.ascontiguousarray(spans, dtype=np.int64).tobytes(),
+                 np.ascontiguousarray(vectors, dtype=np.float16).tobytes()),
+            )
+            self._db.commit()
+
+    def ids_with_vectors(self, model: str) -> list[int]:
+        with self._lock:
+            rows = self._db.execute("SELECT doc_id FROM sentence_vectors WHERE model=?", (model,)).fetchall()
+        return [r[0] for r in rows]
 
     def text(self, doc_id: int) -> str:
         with self._lock:
