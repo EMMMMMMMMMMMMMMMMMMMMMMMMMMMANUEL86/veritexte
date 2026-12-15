@@ -4,7 +4,7 @@ Auto-vérification pour étudiants : **anti-plagiat** (et bientôt **indices d'�
 
 Voir [PLAN.md](PLAN.md) pour l'architecture et les étapes.
 
-## État : étapes 1 à 4 terminées
+## État : étapes 1 à 5 terminées
 
 ### Étape 1 : socle et plagiat local
 
@@ -54,11 +54,27 @@ Essais :
 
 Les détecteurs d'IA se trompent plus souvent sur les textes très techniques et sur ceux écrits dans une langue qui n'est pas la langue maternelle de l'auteur (Liang et al., 2023) : l'indice sert à savoir quels passages relire, pas à juger.
 
+### Étape 5 : interface web et rapport PDF
+
+```bash
+python -m veritexte serveur        # puis ouvrir http://127.0.0.1:8000
+```
+
+- **Envoi** par glisser-déposer, avec barre de progression de l'envoi puis de l'analyse ; refus immédiat des fichiers trop lourds ou d'un format non pris en charge ; options : recherche en ligne, reformulations, indices IA.
+- **Rapport** : similarité (copie exacte / reformulation-traduction / avec citations), indice IA, avertissements ; à gauche les sources (passages côte à côte avec la source, lien vers l'original), les indices IA avec leurs raisons et les ruptures de style ; à droite le texte complet, surligné par couleur (copie, reformulation, traduction, citation, indice IA, style), avec numéros de page. Un clic sur un passage amène au bon endroit du texte ; un clic dans le texte ouvre la source. Chaque couche peut être masquée, et une source peut être surlignée seule.
+- **Rapport PDF** (`GET /api/analyses/{id}/rapport.pdf`) : résumé, tableau des sources, passages signalés avec l'extrait de la source, indices IA, ruptures de style, méthode et limites. Le texte complet n'est pas recopié.
+- **Base de comparaison** : ajout de documents (cours, anciens mémoires), liste, suppression.
+- Page **Méthode et limites** pour les étudiants ; thème clair ou sombre selon le système ; utilisable sur téléphone.
+- Une analyse en cours ou terminée est retrouvée après un rechargement de la page.
+- Aucune dépendance côté navigateur, aucun outil de construction : les mêmes fichiers serviront dans la version PC.
+
+Mesure : texte de 500 pages avec 6 300 passages surlignés : affichage en 0,1 s (les parties hors écran ne sont pas mises en page tant qu'on n'y arrive pas).
+
 ## Installation
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest            # 46 tests, sans accès réseau ni modèle
+python -m pytest            # 48 tests, sans accès réseau ni modèle
 VERITEXTE_MODELES=~/.veritexte/modeles python -m pytest   # + les tests avec les vrais modèles
 ```
 
@@ -80,14 +96,15 @@ python -m veritexte analyser memoire.pdf --json   # rapport complet
 ## API
 
 ```bash
-python -m veritexte serveur        # http://127.0.0.1:8000/docs
+python -m veritexte serveur        # interface : http://127.0.0.1:8000 — documentation de l'API : /docs
 ```
 
 | Méthode | Chemin | Rôle |
 |---|---|---|
 | `POST` | `/api/analyses?filename=memoire.pdf` | Corps = contenu brut du fichier. Renvoie `{id}` (202). `&en_ligne=false` pour rester hors ligne, `&reformulation=false` pour aller plus vite, `&ia=false` sans indices IA. |
 | `GET` | `/api/analyses/{id}` | État, progression (0–1), puis rapport. |
-| `GET` | `/api/analyses/{id}/texte` | Texte extrait (pour le surlignage). |
+| `GET` | `/api/analyses/{id}/texte` | Texte extrait et position des pages (pour le surlignage). |
+| `GET` | `/api/analyses/{id}/rapport.pdf` | Rapport PDF. |
 | `POST` | `/api/base?filename=…&title=…` | Ajoute un document de référence. |
 | `GET` / `DELETE` | `/api/base`, `/api/base/{id}` | Liste / supprime. |
 
@@ -100,3 +117,4 @@ Variables d'environnement : `VERITEXTE_DATA_DIR` (par défaut `~/.veritexte`), `
 - Il n'existe pas de moteur de recherche web généraliste gratuit : un copier-coller depuis un blog ou un site de cours n'est trouvé que s'il est dans Wikipédia, les archives ouvertes ou la base locale.
 - Wikipédia et Semantic Scholar limitent fortement les requêtes depuis les adresses IP partagées (serveurs) ; sur le PC d'un étudiant, ce n'est normalement pas un problème.
 - Les analyses sont gardées en mémoire 6 h ; elles sont perdues au redémarrage du serveur.
+- Pas encore de comptes ni de mot de passe : toute personne qui atteint le serveur peut analyser des fichiers et modifier la base de comparaison. Le serveur écoute donc seulement sur la machine elle-même (127.0.0.1) par défaut ; à ne pas exposer sur Internet en l'état.

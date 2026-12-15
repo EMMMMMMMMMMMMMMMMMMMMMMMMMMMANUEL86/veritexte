@@ -78,5 +78,5 @@ Indice **par passage** (environ 180 mots), jamais un verdict :
 | 2 | **Sources en ligne** ✅ | Wikipédia, HAL, OpenAlex, CORE, arXiv, cache dans la base locale |
 | 3 | **Paraphrase et style** ✅ | embeddings multilingues, plagiat intrinsèque |
 | 4 | **Indices IA** ✅ | signes de style FR/EN, perplexité et burstiness d'un modèle local (Binoculars essayé puis écarté) |
-| 5 | Interface et rapport | page web, surlignage, export PDF |
+| 5 | **Interface et rapport** ✅ | page web, surlignage, export PDF |
 | 6 | Version PC | pywebview + PyInstaller (Windows, puis macOS/Linux) |

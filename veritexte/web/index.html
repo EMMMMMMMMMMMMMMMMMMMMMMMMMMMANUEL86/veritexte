@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VériTexte — anti-plagiat et indices IA</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b5cad'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' stroke='white' stroke-width='3.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#analyser" aria-label="VériTexte, accueil">
+    <span class="logo" aria-hidden="true">✓</span> VériTexte
+  </a>
+  <nav aria-label="Navigation principale">
+    <a href="#analyser" data-nav="analyser">Analyser</a>
+    <a href="#base" data-nav="base">Base de comparaison</a>
+    <a href="#apropos" data-nav="apropos">Méthode et limites</a>
+  </nav>
+</header>
+
+<main>
+  <!-- ================= Envoi ================= -->
+  <section id="view-envoi" class="view narrow" hidden>
+    <h1>Vérifier un document</h1>
+    <p class="lead">Repérez les passages trop proches d'une source et les tournures qui font penser à une IA,
+      avant de rendre votre travail.</p>
+
+    <label id="dropzone" class="dropzone" tabindex="0">
+      <input id="file-input" type="file" accept=".pdf,.docx,.odt,.txt" hidden>
+      <span class="drop-icon" aria-hidden="true">⬆</span>
+      <strong>Déposez votre fichier ici</strong>
+      <span>ou cliquez pour le choisir</span>
+      <span class="muted" id="limits">PDF, DOCX, ODT ou TXT</span>
+    </label>
+
+    <fieldset class="options">
+      <legend>Que vérifier ?</legend>
+      <label><input type="checkbox" id="opt-online" checked> Chercher aussi dans les sources en ligne
+        <span class="muted">(Wikipédia, HAL, OpenAlex, CORE, arXiv)</span></label>
+      <label><input type="checkbox" id="opt-rephrase" checked> Reformulations et traductions FR ↔ EN
+        <span class="muted">(plus lent)</span></label>
+      <label><input type="checkbox" id="opt-ai" checked> Indices d'écriture par IA</label>
+    </fieldset>
+    <p class="muted small" id="privacy">Votre fichier est analysé sur ce serveur puis effacé. Pour la recherche
+      en ligne, seuls de courts extraits (9 mots) sont envoyés aux moteurs de recherche des archives ouvertes.</p>
+    <p class="error" id="upload-error" role="alert" hidden></p>
+  </section>
+
+  <!-- ================= Progression ================= -->
+  <section id="view-progress" class="view narrow" hidden>
+    <h1 id="progress-title">Analyse en cours</h1>
+    <div class="card">
+      <p class="file-name" id="progress-file"></p>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="progress-bar">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <p aria-live="polite" id="progress-message">Envoi du fichier…</p>
+      <p class="muted small">Vous pouvez laisser cette page ouverte : un mémoire de 100 pages prend en général
+        quelques minutes avec toutes les options.</p>
+    </div>
+    <p class="error" id="progress-error" role="alert" hidden></p>
+    <button class="btn" id="btn-cancel-view" type="button" hidden>Nouvelle analyse</button>
+  </section>
+
+  <!-- ================= Rapport ================= -->
+  <section id="view-report" class="view wide" hidden>
+    <div class="report-head">
+      <div>
+        <h1 id="r-title"></h1>
+        <p class="muted" id="r-meta"></p>
+      </div>
+      <div class="actions">
+        <a class="btn primary" id="btn-pdf" href="#" download>Rapport PDF</a>
+        <button class="btn" id="btn-json" type="button">Données (JSON)</button>
+        <button class="btn" id="btn-new" type="button">Nouvelle analyse</button>
+      </div>
+    </div>
+
+    <div class="summary">
+      <div class="stat">
+        <span class="stat-label">Similarité</span>
+        <span class="stat-value" id="s-score"></span>
+        <span class="stat-sub" id="s-score-sub"></span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Détail</span>
+        <span class="stat-line"><i class="sw copie"></i> Copie exacte <b id="s-copy"></b></span>
+        <span class="stat-line"><i class="sw reformulation"></i> Reformulation / traduction <b id="s-rephrase"></b></span>
+        <span class="stat-line muted" id="s-cited"></span>
+      </div>
+      <div class="stat" id="stat-ai">
+        <span class="stat-label">Indice d'écriture IA</span>
+        <span class="stat-value level" id="s-ai"></span>
+        <span class="stat-sub" id="s-ai-sub"></span>
+      </div>
+    </div>
+    <ul class="warnings" id="r-warnings"></ul>
+
+    <div class="report-body">
+      <aside class="side">
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="sources" aria-selected="true">Sources <span class="count" id="c-sources"></span></button>
+          <button role="tab" data-tab="ia" aria-selected="false">IA <span class="count" id="c-ia"></span></button>
+          <button role="tab" data-tab="style" aria-selected="false">Style <span class="count" id="c-style"></span></button>
+        </div>
+        <div class="tab-panel" id="tab-sources" role="tabpanel"></div>
+        <div class="tab-panel" id="tab-ia" role="tabpanel" hidden></div>
+        <div class="tab-panel" id="tab-style" role="tabpanel" hidden></div>
+      </aside>
+
+      <section class="doc-pane" aria-label="Texte du document">
+        <div class="doc-toolbar">
+          <label><input type="checkbox" data-layer="copie" checked><i class="sw copie"></i>Copie</label>
+          <label><input type="checkbox" data-layer="reformulation" checked><i class="sw reformulation"></i>Reformulation</label>
+          <label><input type="checkbox" data-layer="traduction" checked><i class="sw traduction"></i>Traduction</label>
+          <label><input type="checkbox" data-layer="cite" checked><i class="sw cite"></i>Cité</label>
+          <label><input type="checkbox" data-layer="ia" checked><i class="sw ia"></i>Indice IA</label>
+          <label><input type="checkbox" data-layer="style" checked><i class="sw style"></i>Style</label>
+          <span class="filter" id="filter-info" hidden>
+            Source filtrée : <b id="filter-name"></b> <button class="link" id="filter-clear" type="button">tout afficher</button>
+          </span>
+        </div>
+        <div class="doc" id="doc"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ================= Base ================= -->
+  <section id="view-base" class="view narrow" hidden>
+    <h1>Base de comparaison</h1>
+    <p class="lead">Ajoutez les cours, les mémoires des années précédentes ou les articles de votre domaine :
+      chaque analyse les comparera à votre texte. Les documents trouvés en ligne y sont aussi gardés.</p>
+    <form class="card base-form" id="base-form">
+      <label>Fichier <input type="file" id="base-file" accept=".pdf,.docx,.odt,.txt" required></label>
+      <label>Titre <input type="text" id="base-title" maxlength="500" placeholder="Par défaut : nom du fichier"></label>
+      <button class="btn primary" type="submit">Ajouter</button>
+      <p class="muted small" id="base-status" aria-live="polite"></p>
+    </form>
+    <div class="table-wrap">
+      <table class="base-table">
+        <thead><tr><th>Titre</th><th>Origine</th><th>Langue</th><th>Mots</th><th>Ajouté le</th><th></th></tr></thead>
+        <tbody id="base-list"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= À propos ================= -->
+  <section id="view-apropos" class="view narrow prose" hidden>
+    <h1>Méthode et limites</h1>
+    <h2>Similarité</h2>
+    <p>Le texte est découpé en suites de 5 mots, dont une sélection d'empreintes (méthode <em>winnowing</em>,
+      celle de MOSS) est comparée à la base. Tout passage d'au moins <b>8 mots identiques</b> à une source est
+      retrouvé, même si la ponctuation, les majuscules ou les accents diffèrent.</p>
+    <p>Les <b>reformulations</b> et les <b>traductions</b> entre le français et l'anglais sont cherchées phrase par
+      phrase avec un modèle qui compare le sens des phrases. Une phrase n'est signalée que si la ressemblance est
+      forte et propre à une source précise.</p>
+    <p>Les <b>citations entre guillemets</b> et la <b>bibliographie</b> sont repérées et ne comptent pas dans le
+      pourcentage. Un passage cité reste visible, en gris.</p>
+    <h2>Sources consultées</h2>
+    <p>La base locale, puis Wikipédia, HAL, OpenAlex, CORE et arXiv. Il n'existe pas de moteur de recherche web
+      gratuit : un texte copié d'un blog ou d'un site de cours peut ne pas être trouvé, sauf s'il est dans la base.</p>
+    <h2>Indices d'écriture par IA</h2>
+    <p>Deux types d'indices, par passage d'environ 180 mots : les <b>signes de style</b> fréquents dans les textes
+      générés (d'après la page Wikipédia « Signs of AI writing ») et la <b>prévisibilité</b> du texte pour un
+      petit modèle de langue qui tourne sur la machine.</p>
+    <p class="note">Aucun détecteur ne peut prouver qu'un texte a été écrit, ou non, par une IA. Les textes très
+      techniques, très normés ou écrits dans une langue qui n'est pas la langue maternelle de l'auteur sont plus
+      souvent pris à tort pour de l'IA. L'indice sert à choisir quels passages relire.</p>
+    <h2>Que faire d'un passage signalé ?</h2>
+    <ul>
+      <li>Une phrase reprise telle quelle : mettez-la entre guillemets et citez la source.</li>
+      <li>Une idée reprise : reformulez avec vos propres mots <em>et</em> citez la source.</li>
+      <li>Un indice IA : relisez le passage ; remplacez les formules générales par des faits précis de votre
+        travail (chiffres, lieux, choix que vous avez faits).</li>
+    </ul>
+  </section>
+</main>
+
+<template id="tpl-empty"><p class="empty"></p></template>
+<script src="app.js"></script>
+</body>
+</html>

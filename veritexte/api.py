@@ -20,14 +20,18 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from .analysis import analyze_file
 from .corpus import Corpus
 from .extraction import SUPPORTED_EXTENSIONS, ExtractionError, extract
 from .online import OnlineSearch
+from .report_pdf import build_pdf
 from .ai import LanguageModel, default_lm
 from .semantic import Embedder, SemanticSearch, default_embedder, source_vectors
 from .sources import Http, Provider, default_http, default_providers
@@ -37,6 +41,7 @@ DEFAULT_MAX_MB = 70
 CHUNK = 1 * MB
 MAX_KEPT_JOBS = 200
 JOB_TTL_S = 6 * 3600
+WEB_DIR = Path(__file__).parent / "web"
 
 
 @dataclass
@@ -49,6 +54,7 @@ class Job:
     created_at: float = field(default_factory=time.time)
     report: dict | None = None
     text: str | None = None
+    pages: list[tuple[int, int]] | None = None
     error: str | None = None
 
     def public(self) -> dict:
@@ -136,7 +142,7 @@ def create_app(
         executor.shutdown(wait=False, cancel_futures=True)
         http.close()
 
-    app = FastAPI(title="VériTexte", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="VériTexte", version=__version__, lifespan=lifespan)
     app.state.corpus = corpus
     app.state.jobs = jobs
 
@@ -160,7 +166,7 @@ def create_app(
                 path, corpus, file_name=job.file_name, online=search, semantic=semantic,
                 ai=ai, lm=lm, progress=progress,
             )
-            job.report, job.text = report.to_dict(), document.text
+            job.report, job.text, job.pages = report.to_dict(), document.text, document.page_spans
             job.status, job.progress, job.message = "termine", 1.0, "Terminé"
         except ExtractionError as exc:
             job.status, job.error, job.message = "erreur", str(exc), "Erreur"
@@ -175,6 +181,7 @@ def create_app(
     def health() -> dict:
         return {
             "ok": True,
+            "version": __version__,
             "max_mb": max_bytes // MB,
             "documents_en_base": len(corpus),
             "sources_en_ligne": [p.label for p in providers],
@@ -215,7 +222,21 @@ def create_app(
             raise HTTPException(404, "Analyse introuvable (expirée ou inexistante).")
         if job.status != "termine":
             raise HTTPException(409, "L'analyse n'est pas terminée.")
-        return {"text": job.text}
+        return {"text": job.text, "pages": job.pages}
+
+    @app.get("/api/analyses/{job_id}/rapport.pdf")
+    def get_analysis_pdf(job_id: str) -> Response:
+        job = jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Analyse introuvable (expirée ou inexistante).")
+        if job.status != "termine":
+            raise HTTPException(409, "L'analyse n'est pas terminée.")
+        data = build_pdf(job.report, job.text)
+        name = Path(job.file_name).stem + " - rapport VeriTexte.pdf"
+        return Response(
+            data, media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+        )
 
     @app.post("/api/base", status_code=201)
     async def add_to_corpus(
@@ -260,6 +281,8 @@ def create_app(
         if not corpus.remove(doc_id):
             raise HTTPException(404, "Document introuvable.")
 
+    # Interface web : servie à la racine, après les routes /api.
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app
 
 
